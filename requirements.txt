@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+python-multipart
+python-dotenv
+psycopg
+redis
+sympy
+lark
+google-genai
+pydantic
+PyJWT
