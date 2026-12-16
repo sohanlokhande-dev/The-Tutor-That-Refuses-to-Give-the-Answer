@@ -161,9 +161,55 @@ def _verify_worker(queue, steps, target_var, given_values):
         })
 
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+import os
+
+
+def _run_direct(steps, target_var, given_values):
+    """In-process verification used on serverless platforms (Vercel)."""
+    for st in steps:
+        if len(st) > 200 or re.search(r"(\^|\*\*)\s*\{?\d{3,}", st):
+            return {
+                "first_error_step": 1,
+                "verified_final_answer": "Unsafe",
+                "reason": "Expression is too large to verify safely.",
+                "all_correct": False,
+            }
+
+    class _LocalBox:
+        def __init__(self):
+            self.value = None
+        def put(self, v):
+            self.value = v
+
+    box = _LocalBox()
+    _verify_worker(box, steps, target_var, given_values)
+    return box.value or {
+        "first_error_step": 1,
+        "verified_final_answer": "Error",
+        "reason": "Verification failed.",
+        "all_correct": False,
+    }
+
+
 def verify_steps(steps: list[str], target_var: str = "x", given_values: list[dict] | None = None) -> dict:
+    given = given_values or []
+    # Vercel serverless functions lack /dev/shm for multiprocessing.Queue
+    if os.getenv("VERCEL"):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(_run_direct, steps, target_var, given)
+            try:
+                return fut.result(timeout=2.5)
+            except FuturesTimeout:
+                return {
+                    "first_error_step": 1,
+                    "verified_final_answer": "Timeout",
+                    "reason": "Expression took too long to verify safely.",
+                    "all_correct": False,
+                }
+
     q = multiprocessing.Queue()
-    p = multiprocessing.Process(target=_verify_worker, args=(q, steps, target_var, given_values or []))
+    p = multiprocessing.Process(target=_verify_worker, args=(q, steps, target_var, given))
     p.start()
     p.join(timeout=2.5)
     if p.is_alive():
@@ -171,7 +217,6 @@ def verify_steps(steps: list[str], target_var: str = "x", given_values: list[dic
         p.join()
         return {"first_error_step": 1, "verified_final_answer": "Timeout", "reason": "Timed out safely.", "all_correct": False}
     return q.get() if not q.empty() else {"first_error_step": 1, "verified_final_answer": "Error", "reason": "Check failed.", "all_correct": False}
-
 
 def check_student_fix(base_step: str, fixed_step: str, target_var: str = "x", given_values: list[dict] | None = None) -> bool:
     return bool(verify_steps([base_step, fixed_step], target_var=target_var, given_values=given_values).get("all_correct"))

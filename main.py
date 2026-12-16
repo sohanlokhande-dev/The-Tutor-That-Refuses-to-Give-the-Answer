@@ -8,6 +8,9 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request,
 from fastapi.responses import FileResponse
 import jwt
 from pydantic import BaseModel
+from pathlib import Path
+BASE_DIR = Path(__file__).resolve().parent
+IS_PROD = bool(os.getenv("RENDER"))
 
 import ai_service
 import db
@@ -15,7 +18,7 @@ import verifier
 
 load_dotenv()
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
-IS_PROD = bool(os.getenv("RENDER"))
+
 ALLOWED_MIMES = {
     "image/jpeg", "image/png", "image/webp",
     "audio/webm", "audio/ogg", "audio/mpeg", "audio/mp3", "audio/wav", "audio/mp4",
@@ -211,7 +214,7 @@ def register(body: AuthInput, response: Response):
             conn.commit()
     except Exception:
         raise HTTPException(400, "Email already registered")
-    response.set_cookie("access_token", create_token(user), httponly=True, samesite="lax", secure=IS_PROD)
+    response.set_cookie("access_token", create_token(user), httponly=True, samesite="lax")
     return user
 
 
@@ -250,7 +253,6 @@ def logout(response: Response):
 @app.get("/api/me")
 def me(user: dict = Depends(get_current_user)):
     return user
-
 
 
 # --- Student Classroom Join ---
@@ -644,6 +646,10 @@ def teacher_dashboard(
         "students": students,
         "recent_mistakes": recent_mistakes,
     }
+
+@app.get("/")
+def serve_ui():
+    return FileResponse(BASE_DIR / "static" / "index.html")
 
 @app.get("/health")
 def health():
