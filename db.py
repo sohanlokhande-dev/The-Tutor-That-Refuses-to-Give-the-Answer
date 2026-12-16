@@ -12,7 +12,6 @@ load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
-# Local Redis client
 redis_client = redis.from_url(REDIS_URL, decode_responses=True)
 
 
@@ -21,7 +20,6 @@ def get_db():
 
 
 def hash_password(password: str) -> str:
-    """Secure password hashing using Python's built-in scrypt (no Rust/C build needed)."""
     salt = secrets.token_hex(16)
     dk = hashlib.scrypt(password.encode(), salt=salt.encode(), n=16384, r=8, p=1)
     return f"{salt}${dk.hex()}"
@@ -37,7 +35,6 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def check_rate_limit(key: str, limit: int = 15, window_sec: int = 60) -> bool:
-    """Returns True if allowed, False if rate-limited via Redis."""
     redis_key = f"rl:{key}"
     count = redis_client.incr(redis_key)
     if count == 1:
@@ -45,8 +42,12 @@ def check_rate_limit(key: str, limit: int = 15, window_sec: int = 60) -> bool:
     return count <= limit
 
 
+def generate_class_code() -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "GG" + "".join(secrets.choice(alphabet) for _ in range(4))
+
+
 def init_db():
-    """Creates PostgreSQL tables and seeds demo teacher/student accounts."""
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -56,6 +57,17 @@ def init_db():
                     password_hash TEXT NOT NULL,
                     role TEXT CHECK (role IN ('student', 'teacher')) NOT NULL,
                     class_code TEXT NOT NULL
+                );
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS classrooms (
+                    id SERIAL PRIMARY KEY,
+                    teacher_id INT REFERENCES users(id) NOT NULL,
+                    name TEXT NOT NULL,
+                    grade TEXT DEFAULT 'Class 10',
+                    subject TEXT DEFAULT 'Math & Physics',
+                    code TEXT UNIQUE NOT NULL,
+                    created_at TIMESTAMP DEFAULT NOW()
                 );
             """)
             cur.execute("""
@@ -83,7 +95,7 @@ def init_db():
                     created_at TIMESTAMP DEFAULT NOW()
                 );
             """)
-            # Seed demo accounts for quick hackathon testing
+
             demo_users = [
                 ("student@school.com", hash_password("student123"), "student", "10A"),
                 ("teacher@school.com", hash_password("teacher123"), "teacher", "10A"),
@@ -96,5 +108,17 @@ def init_db():
                     ON CONFLICT (email) DO NOTHING;
                     """,
                     (email, pw_hash, role, code),
+                )
+
+            cur.execute("SELECT id FROM users WHERE email = %s", ("teacher@school.com",))
+            teacher = cur.fetchone()
+            if teacher:
+                cur.execute(
+                    """
+                    INSERT INTO classrooms (teacher_id, name, grade, subject, code)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (code) DO NOTHING;
+                    """,
+                    (teacher["id"], "Class 10-A (Demo)", "Class 10", "Math & Physics", "10A"),
                 )
         conn.commit()
