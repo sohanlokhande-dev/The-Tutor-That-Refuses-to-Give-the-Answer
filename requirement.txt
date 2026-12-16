@@ -2,7 +2,7 @@ fastapi
 uvicorn[standard]
 python-multipart
 python-dotenv
-psycopg
+psycopg[binary]
 redis
 sympy
 lark
